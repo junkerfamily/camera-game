@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The camera video never leaves this computer. This rule blocks sending anything out, including the tracking library's own usage reports. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob: https://storage.googleapis.com/mediapipe-models/; worker-src 'self' blob:">
+<title>Camera Game</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font-family:system-ui,sans-serif;color:#fff;background:#22303a}
+button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:manipulation}
+[hidden]{display:none!important}
+:focus-visible{outline:4px solid #ffd45c;outline-offset:3px}
+#video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);filter:brightness(.65)}
+#play{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#menu{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vmin;padding:4vmin;text-align:center;background:#22303a}
+h1{font-size:clamp(38px,9vmin,96px)}p{font-size:clamp(17px,2.9vmin,28px);max-width:36em;min-height:1.4em}
+#go{background:#ffd45c;color:#22303a;font-size:clamp(24px,5vmin,48px);font-weight:700;padding:.4em 1.6em;border-radius:99px}
+#go:disabled{background:#9aa8ad}
+#quit{position:fixed;left:2vmin;bottom:2vmin;z-index:4;background:#22303ae6;border:2px solid #fff;border-radius:99px;padding:.6em 1.2em;font-size:max(17px,2.2vmin)}
+</style>
+</head>
+<body>
+<video id="video" playsinline muted></video>
+<canvas id="play"></canvas>
+<button id="quit" hidden>Menu</button>
+<main id="menu"><h1>Camera Game</h1><p>Swipe the balls with your hands.</p><button id="go">Start</button><p id="msg" role="status"></p></main>
+<script type="module">
+import { state as cam, loadTracker, openCamera, track, PROBLEMS } from './tracker.js';
+import { Hand, toScreen, player, TOUCH } from './hands.js';
+const $ = id => document.getElementById(id), cv = $('play'), g = cv.getContext('2d'), video = $('video');
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, GOAL = 10;
+// Spots in shoulder-widths from the middle of the shoulders: easy to reach, clear of the face, never one right above another.
+const SPOTS = [[1.85, .15], [.85, 1.3], [-.85, 1.3], [-1.85, .15]];
+let mode = 'menu', W = 1, H = 1, clock = 0, modeAt = 0, score = 0, targets = [], mid = null, mouse = null, mousePlay = false, line = '';
+const hands = [new Hand('#ff8a70'), new Hand('#63c7ff'), new Hand('#fff')]; // left, right (as seen in the mirror), mouse
+const setMode = m => { mode = m; modeAt = clock; };
+
+function add(kind){ const free = SPOTS.filter(s => !targets.some(t => t.spot === s)); targets.push({ kind, spot:free[Math.random() * free.length | 0], born:clock, x:-9999, y:-9999, r:1 }); }
+function start(){ score = 0; targets = []; line = 'Swipe the balls!'; setMode('play'); }
+function hit(t){
+  targets = targets.filter(q => q !== t);
+  if (t.kind === 'again') return start();
+  if (++score >= GOAL) { targets = []; line = 'You did it!'; setMode('done'); }
+}
+function use(hand, x, y){
+  hand.move(x, y, clock, mid.u);
+  for (const t of targets) {
+    const h = hand.on(t); if (!h || clock - t.born < .5) continue;
+    if (h.swipe || h.held > TOUCH) return hit(t); // for a choice that can be wrong, use h.chop alone
+  }
+}
+function tick(dt){
+  const p = mousePlay ? { x:W / 2, y:H * .55, u:H * .17 } : player(cam, W, H);
+  if (!p) { hands.forEach(h => h.lose()); line = 'Step in front of the camera'; return; } // everything waits for the player
+  if (line === 'Step in front of the camera') line = mode === 'play' ? 'Swipe the balls!' : '';
+  const k = Math.min(1, dt * 1.5); mid = mid ? { x:mid.x + (p.x - mid.x) * k, y:mid.y + (p.y - mid.y) * k, u:mid.u + (p.u - mid.u) * k } : p;
+  if (mode === 'find' && clock - modeAt > .8) start();
+  if (mode === 'play' && targets.length < 2) add('ball');
+  if (mode === 'done' && clock - modeAt > 3 && !targets.length) add('again');
+  for (const t of targets) {
+    t.r = mid.u * .43; const f = calm ? 0 : mid.u * .1;
+    t.x = Math.max(t.r, Math.min(W - t.r, mid.x + t.spot[0] * mid.u + Math.sin(clock + t.born) * f)); t.y = Math.max(t.r + H * .12, Math.min(H - t.r, mid.y - t.spot[1] * mid.u));
+  }
+  if (!mousePlay) cam.body.hands.forEach((h, i) => { const [x, y] = toScreen(h, cam.body.aspect, W, H); use(hands[i], x, y); });
+  if (mouse) use(hands[2], mouse.x, mouse.y); else hands[2].lose();
+}
+function draw(){
+  g.clearRect(0, 0, W, H); g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const t of targets) { g.beginPath(); g.arc(t.x, t.y, t.r, 0, 7); g.fillStyle = '#ffd45c'; g.fill(); g.lineWidth = t.r * .08; g.strokeStyle = '#22303a'; g.stroke(); if (t.kind === 'again') { g.fillStyle = '#22303a'; g.font = `700 ${t.r * .6}px system-ui`; g.fillText('Again', t.x, t.y); } }
+  hands.forEach(h => h.draw(g, H, clock));
+  g.fillStyle = '#22303ae6'; g.fillRect(0, 0, W, H * .11); g.fillStyle = '#fff'; g.font = `700 ${H * .05}px system-ui`; g.fillText(`${line}   ${score} of ${GOAL}`, W / 2, H * .055);
+}
+function size(){ const d = Math.min(devicePixelRatio, 1920 / innerWidth || 1), w = innerWidth * d | 0, h = innerHeight * d | 0; if (cv.width !== w || cv.height !== h) { cv.width = W = w; cv.height = H = h; } }
+let last = performance.now();
+function frame(now){
+  requestAnimationFrame(frame); const dt = Math.min(.1, Math.max(0, (now - last) / 1000)); last = now; if (mode === 'menu') return;
+  size(); clock += dt; if (!mousePlay) track(video, now); tick(dt); draw();
+}
+requestAnimationFrame(frame);
+
+function stopCamera(){ video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; }
+$('go').onclick = async () => {
+  if ($('go').disabled) return; $('go').disabled = true; $('msg').textContent = 'Getting ready… If the browser asks to use the camera, choose Allow.'; mousePlay = false; let note = '';
+  try { await openCamera(video); await loadTracker(); video.hidden = false; }
+  catch (e) { console.error(e); note = PROBLEMS[e.name] || PROBLEMS.other; mousePlay = true; stopCamera(); video.hidden = true; }
+  $('go').disabled = false; $('msg').textContent = note; $('menu').hidden = true; $('quit').hidden = false; targets = []; mid = null; cam.body = null; size(); line = note && 'No camera, so use the mouse'; setMode('find');
+  document.documentElement.requestFullscreen?.().catch(() => {}); navigator.wakeLock?.request('screen').catch(() => {});
+};
+$('quit').onclick = () => { setMode('menu'); stopCamera(); $('quit').hidden = true; $('menu').hidden = false; };
+cv.onpointermove = cv.onpointerdown = e => { const k = W / innerWidth; mouse = { x:e.clientX * k, y:e.clientY * k }; };
+cv.onpointerleave = cv.onpointercancel = () => { mouse = null; };
+cv.onpointerup = e => { if (e.pointerType === 'touch') mouse = null; };
+window.game = { get state(){ return { mode, score, W, H, mid, line, targets:targets.map(t => ({ ...t, age:clock - t.born })) } } }; // for testing
+</script>
+</body>
+</html>

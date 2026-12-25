@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Pick two numbers with your hands, then karate chop the ball with the answer. A math game for your camera.">
+<!-- The camera video never leaves this computer. This rule blocks sending anything out. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob: https://storage.googleapis.com/mediapipe-models/; worker-src 'self' blob:">
+<title>Air Math</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧮</text></svg>">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font-family:"Avenir Next","Segoe UI",system-ui,sans-serif;color:#f4f1e4;background:#1d3b33}
+button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:manipulation}
+[hidden]{display:none!important}
+:focus-visible{outline:4px solid #ffd45c;outline-offset:3px}
+#video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);filter:brightness(.62) saturate(.8)}
+#play{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#menu{position:fixed;inset:0;z-index:5;overflow:auto;display:flex;background:#1d3b33;border:min(2.2vmin,18px) solid #8a5f38}
+#board{margin:auto;padding:3vmin;width:min(94vw,1100px);text-align:center}
+h1{font-size:clamp(38px,9vmin,96px);line-height:1;letter-spacing:-.02em}
+.lead{font-size:clamp(17px,2.9vmin,28px);margin:1.6vmin auto 3vmin;max-width:36em;color:#cfdccf}
+fieldset{border:0;padding:0;margin:0 0 2.4vmin}
+legend{font-size:clamp(16px,2.4vmin,22px);font-weight:600;color:#ffd45c;margin:0 auto 1vmin;padding:0}
+.row{display:flex;justify-content:center;flex-wrap:wrap;gap:min(1.6vmin,14px)}
+.row button{background:#2a5145;border:3px solid #3f6b5d;border-radius:16px;padding:.5em 1em;font-size:clamp(17px,2.7vmin,26px);font-weight:600}
+.row button small{display:block;font-weight:400;font-size:.8em;color:#cfdccf;font-variant-numeric:tabular-nums}
+.row button[aria-pressed=true]{background:#f4f1e4;color:#1d3b33;border-color:#ffd45c}.row button[aria-pressed=true] small{color:#3f5a50}
+#pair{display:flex;justify-content:center;flex-wrap:wrap;gap:0 5vmin}#ops button{min-width:5em}#ops b{display:block;font-size:2.2em;line-height:1}
+#go{background:#ffd45c;color:#1d3b33;font-size:clamp(24px,5vmin,48px);font-weight:700;padding:.4em 1.6em;border-radius:99px;margin-top:.4vmin}
+#go:disabled{background:#9aa89f}
+#msg,#best{font-size:clamp(16px,2.4vmin,22px);min-height:1.4em;margin-top:1.2vmin;color:#cfdccf}
+#quit{position:fixed;left:2vmin;bottom:2vmin;z-index:4;background:#1d3b33e6;border:2px solid #f4f1e4;border-radius:99px;padding:.6em 1.2em;font-size:max(17px,2.2vmin);font-weight:600}
+#result{position:fixed;left:50%;top:3vh;transform:translateX(-50%);z-index:3;width:min(92vw,900px);max-height:52vh;overflow:auto;background:#1d3b33f2;border:4px solid #8a5f38;border-radius:18px;padding:2.4vmin 3vmin;text-align:center}
+#result h2{font-size:clamp(28px,6vmin,64px);line-height:1.1}#result p{font-size:clamp(17px,2.8vmin,28px);margin-top:.8vmin}
+#missed{display:flex;flex-wrap:wrap;justify-content:center;gap:.5em 1.4em;font-size:clamp(17px,2.8vmin,28px);font-weight:600;font-variant-numeric:tabular-nums;color:#ffd45c}
+</style>
+</head>
+<body>
+<video id="video" playsinline muted></video>
+<canvas id="play"></canvas>
+<section id="result" hidden aria-live="polite"><h2 id="rTitle"></h2><p id="rText"></p><p id="rMiss" hidden>Worth another look:</p><div id="missed"></div></section>
+<button id="quit" hidden>Menu</button>
+
+<main id="menu"><div id="board">
+  <h1>Air Math</h1>
+  <p class="lead">Your left hand picks a number. Your right hand picks a number. Then karate chop the ball with the answer, down or across.</p>
+  <fieldset><legend>Operation</legend><div class="row" id="ops"></div></fieldset>
+  <fieldset><legend>Level</legend><div class="row" id="levels"></div></fieldset>
+  <div id="pair"><fieldset><legend>Problems</legend><div class="row" id="lengths"></div></fieldset>
+  <fieldset><legend>Voice</legend><div class="row" id="voices"></div></fieldset></div>
+  <button id="go">Start</button>
+  <p id="best"></p><p id="msg" role="status"></p>
+</div></main>
+
+<script type="module">
+import { state as cam, loadTracker, openCamera, track, PROBLEMS } from './tracker.js';
+const $ = id => document.getElementById(id), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const store = {
+  get(k, d){ try { return JSON.parse(localStorage.getItem('airmath.' + k)) ?? d } catch { return d } },
+  set(k, v){ try { localStorage.setItem('airmath.' + k, JSON.stringify(v)) } catch {} }
+};
+const int = (a, b) => a + Math.floor(Math.random() * (b - a + 1)), rand = (a, b) => a + Math.random() * (b - a);
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = int(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const some = (n, make) => { const s = new Set(); for (let i = 0; s.size < n && i < 500; i++) s.add(make()); return [...s]; };
+const fmt = n => String(n).replace('-', '−');
+
+/* ---------- The math ----------
+   left() offers numbers for the left hand. right(a) offers numbers for the right hand that work with it. */
+const RANGE = { add:[[1, 10], [11, 99], [100, 999]], sub:[[5, 20], [20, 99], [11, 99]], mul:[[2, 9], [3, 15], [11, 25]] };
+const DIV = [{ max:81, d:[2, 9], q:[2, 9] }, { max:144, d:[2, 12], q:[2, 24] }, { max:600, d:[4, 25], q:[6, 60] }];
+const divisors = (a, L) => { const { d, q } = DIV[L], out = []; for (let i = d[0]; i <= d[1]; i++) if (a % i === 0 && a / i >= q[0] && a / i <= q[1]) out.push(i); return out; };
+const DIVIDENDS = DIV.map((r, L) => Array.from({ length:r.max }, (_, i) => i + 1).filter(a => divisors(a, L).length >= 3));
+const OPS = {
+  add:{ sign:'+', name:'Add', word:'plus', ex:['7 + 5', '47 + 86', '346 + 578'], of:(a, b) => a + b,
+    left:L => some(3, () => int(...RANGE.add[L])), right:(a, L) => some(3, () => int(...RANGE.add[L])),
+    near:(a, b) => [1, -1, 2, -2, 10, -10, 9, 11, -9, 20, -20].map(d => a + b + d) },
+  sub:{ sign:'−', name:'Subtract', word:'minus', ex:['14 − 6', '83 − 47', '38 − 75'], of:(a, b) => a - b,
+    left:L => some(3, () => int(...RANGE.sub[L])), right:(a, L) => L === 2 ? some(3, () => int(...RANGE.sub[2])) : some(3, () => int(1, a)),
+    near:(a, b, L) => [...[1, -1, 2, -2, 10, -10, 3, -3, 4, 5].map(d => a - b + d), ...(L === 2 ? [b - a] : [])] },
+  mul:{ sign:'×', name:'Multiply', word:'times', ex:['7 × 8', '12 × 14', '23 × 17'], of:(a, b) => a * b,
+    left:L => some(3, () => int(...RANGE.mul[L])), right:(a, L) => some(3, () => int(...RANGE.mul[L])),
+    near:(a, b) => [a * (b + 1), a * (b - 1), (a + 1) * b, (a - 1) * b, a * b + 10, a * b - 10, a * b + 2, a * b - 2, a * b + 1] },
+  div:{ sign:'÷', name:'Divide', word:'divided by', ex:['56 ÷ 8', '132 ÷ 11', '432 ÷ 18'], of:(a, b) => a / b,
+    left:L => some(3, () => DIVIDENDS[L][int(0, DIVIDENDS[L].length - 1)]), right:(a, L) => shuffle(divisors(a, L)).slice(0, 3),
+    near:(a, b) => [1, -1, 2, -2, 3, -3, 4, 5, 10].map(d => a / b + d) }
+};
+function choices(op, L, a, b){ // the right answer and three believable wrong ones
+  const ans = OPS[op].of(a, b), wrong = shuffle([...new Set(OPS[op].near(a, b, L))].filter(n => n !== ans && (n >= 0 || (op === 'sub' && L === 2))));
+  return shuffle([ans, ...wrong.slice(0, 3)]);
+}
+// Bigger numbers are worth more, so picking the harder ones pays off.
+function worth(op, L, a, b){
+  const top = op === 'div' ? DIV[L].d[1] * 4 : op === 'mul' ? RANGE.mul[L][1] ** 2 : RANGE[op][L][1] * 2, size = op === 'mul' ? a * b : op === 'div' ? b * 4 : a + b;
+  return 10 + Math.round(10 * Math.min(1, size / top));
+}
+
+/* ---------- Menu ---------- */
+const MENU = {
+  op:{ box:'ops', d:'mul', list:Object.entries(OPS).map(([k, o]) => [k, `<b>${o.sign}</b>${o.name}`]) },
+  level:{ box:'levels', d:0, list:[[0, 'Warm-up'], [1, 'Sharp'], [2, 'Genius']] },
+  count:{ box:'lengths', d:10, list:[[5, '5'], [10, '10'], [20, '20']] },
+  voice:{ box:'voices', d:true, list:[[true, 'On'], [false, 'Off']] }
+};
+const set = {};
+for (const [k, m] of Object.entries(MENU)) { const v = store.get(k, m.d); set[k] = m.list.some(o => o[0] === v) ? v : m.d; }
+function drawMenu(){
+  for (const [k, m] of Object.entries(MENU)) {
+    if (!$(m.box).children.length) m.list.forEach(([v, html]) => { const b = document.createElement('button'); b.innerHTML = html; b.onclick = () => { set[k] = v; store.set(k, v); drawMenu(); }; $(m.box).append(b); });
+    [...$(m.box).children].forEach((b, i) => b.setAttribute('aria-pressed', m.list[i][0] === set[k]));
+  }
+  [...$('levels').children].forEach((b, i) => b.innerHTML = `${MENU.level.list[i][1]}<small>like ${OPS[set.op].ex[i]}</small>`);
+  const best = store.get('best', {})[bestKey()]; $('best').textContent = best ? `Your best for this game: ${best} points` : '';
+}
+const bestKey = () => [set.op, set.level, set.count].join('.');
+
+/* ---------- Sound ---------- */
+let ac;
+function tone(f, at, len, vol, type = 'triangle'){
+  if (!ac) return; const o = ac.createOscillator(), v = ac.createGain(), t = ac.currentTime + at; o.type = type; o.frequency.value = f; o.connect(v).connect(ac.destination);
+  v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(vol, t + .01); v.gain.exponentialRampToValueAtTime(.001, t + len); o.start(t); o.stop(t + len + .02);
+}
+const tune = (notes, gap, vol = .22) => notes.forEach((n, i) => tone(262 * 2 ** (n / 12), i * gap, .35, vol));
+function speak(text){
+  if (!('speechSynthesis' in window) || !set.voice) return;
+  speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text);
+  const v = speechSynthesis.getVoices().filter(v => v.lang.startsWith('en')); u.voice = v.find(v => /Samantha|Ava|Google US/.test(v.name)) || v.find(v => v.default) || null;
+  speechSynthesis.speak(u);
+}
+let hiss;
+function chopSound(){
+  if (!ac) return; const t = ac.currentTime, s = ac.createBufferSource(), f = ac.createBiquadFilter(), v = ac.createGain();
+  if (!hiss) { hiss = ac.createBuffer(1, ac.sampleRate * .2, ac.sampleRate); const d = hiss.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  s.buffer = hiss; f.type = 'bandpass'; f.frequency.setValueAtTime(3200, t); f.frequency.exponentialRampToValueAtTime(500, t + .14); v.gain.setValueAtTime(.45, t); v.gain.exponentialRampToValueAtTime(.001, t + .18);
+  s.connect(f).connect(v).connect(ac.destination); s.start(t);
+}
+const spoken = n => n < 0 ? 'negative ' + -n : String(n);
+
+/* ---------- Game ---------- */
+const cv = $('play'), g = cv.getContext('2d'), video = $('video'), HOLD = .45, SWIPE = 1.7, CHOP = 4; // speeds are in shoulder-widths a second
+let mode = 'menu', W = 1, H = 1, clock = 0, modeAt = 0, balls = [], bits = [], halves = [], chopAt = -9, lastChop = null, a = null, b = null, q = 0, score = 0, first = 0, tries = 0, streak = 0, secs = 0, total = 0, missed = [], line = '', lineAt = 0, warned = -99, mousePlay = false, mouse = null, mid = null;
+const hands = [{ c:'#ff8a70', trail:[] }, { c:'#63c7ff', trail:[] }, { c:'#ffffff', trail:[] }]; // left, right, mouse
+const setMode = m => { mode = m; modeAt = clock; };
+const tell = t => { line = t; lineAt = clock; };
+function toScreen(p, aspect){ const s = Math.max(H, W / aspect); return [(W - s * aspect) / 2 + p.x * s, (H - s) / 2 + p.y * s, s]; }
+function player(){
+  if (mousePlay) return { x:W / 2, y:H * .55, u:H * .17 };
+  const p = cam.body; if (!p || performance.now() - cam.seenAt > 1200) return null;
+  const [x, y, s] = toScreen(p.c, p.aspect); return { x, y, u:Math.max(H * .12, Math.min(H * .2, p.unit * s)) };
+}
+// Spots are in shoulder-widths from the middle of the shoulders, all within an easy reach.
+const SIDE = [[1.9, -.6], [1.75, .5], [.85, 1.3]]; // three on each side, clear of the face
+const KINDS = ['basket', 'tennis', 'beach', 'base', 'pool', 'soccer'];
+function addBalls(kind, values, spots){
+  const looks = shuffle([...KINDS]);
+  values.forEach((v, i) => balls.push({ kind, v, text:typeof v === 'number' ? fmt(v) : v, sx:spots[i][0], sy:spots[i][1], look:looks[i % looks.length], wob:rand(0, 6), born:clock, armed:[], since:[], held:0, x:null }));
+}
+const mirror = s => s.map(([x, y]) => [-x, y]);
+// Answers are never one above another, so a downward chop can only meet one ball.
+const HIGH = [[1.85, .15], [.85, 1.3]], around = () => shuffle([...HIGH, ...mirror(HIGH)]);
+function nextProblem(){
+  if (q >= set.count) return finish();
+  q++; a = b = null; tries = 0; balls = []; setMode('pick');
+  addBalls('L', OPS[set.op].left(set.level), mirror(SIDE));
+  if (set.op === 'add' || set.op === 'mul') { addBalls('R', OPS[set.op].right(0, set.level), SIDE); tell('Swipe a number with each hand'); }
+  else tell('Left hand: swipe a number'); // the second number has to work with the first one
+}
+function choose(ball, angle = -.6){
+  pop(ball); chopSound(); chopAt = clock; halves.push(...[-1, 1].map(side => ({ s:{ ...ball, held:0, glow:false, born:-9 }, side, a:angle, x:ball.x, y:ball.y, vx:-Math.sin(angle) * side * ball.r * 3, vy:Math.cos(angle) * side * ball.r * 3 - H * .12, age:0 }))); balls = balls.filter(x => x !== ball);
+  if (ball.kind === 'again') return start();
+  if (ball.kind === 'L') {
+    a = ball.v; tone(392, 0, .2, .2); balls = balls.filter(x => x.kind !== 'L');
+    if (b === null && !balls.length) { addBalls('R', OPS[set.op].right(a, set.level), SIDE); tell('Right hand: swipe a number'); }
+  } else if (ball.kind === 'R') { b = ball.v; tone(494, 0, .2, .2); balls = balls.filter(x => x.kind !== 'R'); }
+  else return answer(ball);
+  if (a !== null && b !== null) {
+    addBalls('A', choices(set.op, set.level, a, b), around()); secs = 0; setMode('answer');
+    tell('Chop the answer!'); speak(`${spoken(a)} ${OPS[set.op].word} ${spoken(b)}`);
+  } else if (balls.length) tell(a === null ? 'Now your left hand' : 'Now your right hand');
+}
+function answer(ball){
+  const ans = OPS[set.op].of(a, b), full = `${fmt(a)} ${OPS[set.op].sign} ${fmt(b)} = ${fmt(ans)}`;
+  if (ball.v !== ans) {
+    tries++; streak = 0; tune([3, 0], .14, .16); if (tries === 1) missed.push(full);
+    if (tries > 1) { balls.forEach(x => x.glow = x.v === ans); tell('It\'s the glowing one'); } else tell(`Not ${ball.text}. Try again`);
+    return;
+  }
+  const quick = Math.max(0, Math.round(10 - secs)), pts = tries === 0 ? worth(set.op, set.level, a, b) + quick : tries === 1 ? 5 : 0;
+  total += secs; score += pts; balls = []; setMode('right'); tune([7, 12, 16, 19], .07);
+  if (!tries) { first++; streak++; }
+  tell(pts ? `+${pts} points${streak > 2 ? `, ${streak} in a row!` : quick > 6 ? ', quick!' : ''}` : 'Now you know it');
+  speak(`${spoken(a)} ${OPS[set.op].word} ${spoken(b)} is ${spoken(ans)}`);
+}
+function finish(){
+  setMode('done'); balls = []; line = ''; const all = store.get('best', {}), was = all[bestKey()] || 0, record = score > was;
+  if (record) { all[bestKey()] = score; store.set('best', all); }
+  $('rTitle').textContent = `${score} points${record && was ? ': a new best!' : ''}`;
+  $('rText').textContent = `${first} of ${set.count} right on the first try, about ${(total / set.count).toFixed(1)} seconds each.${was && !record ? ` Your best is ${was}.` : ''}`;
+  $('rMiss').hidden = !missed.length; $('missed').replaceChildren(...[...new Set(missed)].map(t => { const s = document.createElement('span'); s.textContent = t; return s; }));
+  $('result').hidden = false; tune([0, 4, 7, 12, 7, 12, 16, 19, 24], .12); confetti(first === set.count ? 220 : 110);
+  speak(first === set.count ? `Perfect! ${score} points!` : `${score} points! ${first} of ${set.count} on the first try.`);
+}
+function start(){ q = score = first = streak = total = 0; missed = []; mid = null; $('result').hidden = true; nextProblem(); }
+function pop(ball){ for (let i = 0; i < (calm ? 6 : 18); i++) { const t = rand(0, 6.283), v = rand(.1, .5) * H; bits.push({ x:ball.x, y:ball.y, vx:Math.cos(t) * v, vy:Math.sin(t) * v, r:H * rand(.004, .012), c:pickColor(i), age:0, life:.7 }); } }
+const pickColor = i => ['#ffd45c', '#ff8a70', '#63c7ff', '#f4f1e4', '#9be08a'][i % 5];
+function confetti(n){ if (calm) n = n / 4 | 0; for (let i = 0; i < n; i++) bits.push({ x:Math.random() * W, y:-rand(0, .5) * H, vx:rand(-.05, .05) * W, vy:rand(.1, .3) * H, r:H * rand(.006, .012), c:pickColor(i), age:0, life:4 }); }
+
+// Answers fade in first, so the follow-through from picking a number can't chop one.
+const ready = s => clock - s.born > (s.kind === 'A' ? .9 : .45);
+function moveHand(i, x, y, dt){
+  const h = hands[i], last = h.trail.at(-1); h.trail.push({ x, y, at:clock }); if (!last || clock - last.at > .25) return;
+  const len = Math.hypot(x - last.x, y - last.y);
+  // Speed over the last tenth of a second, so one jumpy camera frame doesn't look like a chop.
+  const from = h.trail.findLast(t => clock - t.at >= .09) || h.trail[0], speed = Math.hypot(x - from.x, y - from.y) / Math.max(.05, clock - from.at) / mid.u;
+  for (const s of [...balls]) {
+    if (s.x === null || !balls.includes(s)) continue;
+    const t = len ? Math.max(0, Math.min(1, ((s.x - last.x) * (x - last.x) + (s.y - last.y) * (y - last.y)) / len ** 2)) : 0;
+    const near = Math.hypot(last.x + (x - last.x) * t - s.x, last.y + (y - last.y) * t - s.y) < s.r * (s.kind === 'A' ? 1 : 1.12);
+    if (!near) { s.armed[i] = true; s.since[i] = null; continue; }
+    s.since[i] ??= clock;
+    if (!s.armed[i] || !ready(s)) continue; // a ball that appears under a hand waits for the hand to leave first
+    if ((s.kind === 'L' && i === 1) || (s.kind === 'R' && i === 0)) { if (clock - lineAt > 1) tell(s.kind === 'L' ? 'Left hand for this side' : 'Right hand for this side'); continue; }
+    const angle = Math.atan2(y - from.y, x - from.x);
+    if (s.kind === 'A') { // only a real chop picks an answer, and one chop can't hit two
+      if (speed > CHOP && Math.sin(angle) < -.5) { // going up is just reaching, so it never counts
+        if (clock - (s.upAt ?? clock) > .5) tell('Chop down or across!'); s.upAt = clock; continue;
+      }
+      // The chop has to come in from outside and slice past the middle, so winding up beside another ball doesn't hit that one.
+      const past = (px, py) => (px - s.x) * Math.cos(angle) + (py - s.y) * Math.sin(angle), through = past(last.x, last.y) <= 0 && past(x, y) > 0;
+      if (speed > CHOP && through && clock - s.since[i] < .2 && clock - chopAt > .5) { lastChop = { v:s.v, speed:+speed.toFixed(1), degrees:Math.round(angle * 57.3), hand:i }; choose(s, angle); return; }
+      s.slow = (s.slow || 0) + dt; if (s.slow > .7) { s.slow = 0; tell('Chop right through it!'); }
+      continue;
+    }
+    s.on = clock; s.held += dt; // numbers can also be picked by resting a hand on them
+    if (speed > SWIPE || s.held >= HOLD) { choose(s, angle); return; }
+  }
+}
+function tick(dt){
+  const p = player(), k = Math.min(1, dt * 1.5);
+  if (p) mid = mid ? { x:mid.x + (p.x - mid.x) * k, y:mid.y + (p.y - mid.y) * k, u:mid.u + (p.u - mid.u) * k } : p;
+  if (!p && mode !== 'right') { hands.forEach(h => h.trail = []); if (clock - warned > 8 && clock - modeAt > 2) { warned = clock; speak('Step in front of the camera.'); } if (mode !== 'done') tell('Step in front of the camera'); return; }
+  if (line === 'Step in front of the camera') tell({ pick:a === null ? 'Left hand: swipe a number' : 'Right hand: swipe a number', answer:'Chop the answer!' }[mode] || '');
+  for (const s of balls) { // each ball floats around its spot
+    s.r = mid.u * (s.kind === 'again' ? .55 : .43); const t = clock + s.wob, f = calm ? 0 : mid.u * .1, top = mode === 'done' ? 0 : H * .2;
+    s.x = Math.max(s.r, Math.min(W - s.r, mid.x + s.sx * mid.u + Math.sin(t * .9) * f)); s.y = Math.max(top + s.r, Math.min(H - s.r, mid.y - s.sy * mid.u + Math.cos(t * 1.2) * f));
+    if (clock - (s.on ?? -9) > .1) s.held = Math.max(0, s.held - dt * 2);
+  }
+  if (mode === 'answer' && balls.some(ready)) secs += dt;
+  if (!mousePlay) cam.body.hands.forEach((h, i) => { const [x, y] = toScreen(h, cam.body.aspect); moveHand(i, x, y, dt); });
+  if (mouse) moveHand(2, mouse.x, mouse.y, dt);
+  if (mode === 'find' && clock - modeAt > .8) start();
+  if (mode === 'right' && clock - modeAt > 1.9) nextProblem();
+  if (mode === 'done' && clock - modeAt > 3 && !balls.length) { addBalls('again', ['Again'], [[1.7, .1]]); }
+}
+
+/* ---------- Drawing ---------- */
+const FONT = '"Avenir Next","Segoe UI",system-ui,sans-serif';
+function drawBall(s){
+  const r = s.r * Math.min(1, .3 + (clock - s.born) * 3), arc = (x, y, R, from = 0, to = 7) => { g.beginPath(); g.arc(x, y, R, from, to); };
+  g.save(); g.translate(s.x, s.y); if (s.kind === 'A' && !ready(s)) g.globalAlpha = .45;
+  if (s.glow) { arc(0, 0, r * 1.3); g.fillStyle = '#9be08a'; g.fill(); }
+  arc(0, 0, r); g.fillStyle = { basket:'#e9822c', tennis:'#cfe34a', beach:'#f4f1e4', base:'#fbf8ef', pool:'#7a4fc4', soccer:'#f4f4f4' }[s.look]; g.fill(); g.save(); g.clip(); g.lineWidth = r * .07;
+  if (s.look === 'basket') { g.strokeStyle = '#3a2413'; g.beginPath(); g.moveTo(-r, 0); g.lineTo(r, 0); g.moveTo(0, -r); g.lineTo(0, r); g.stroke(); for (const d of [-1, 1]) { arc(d * r * 1.35, 0, r * .95); g.stroke(); } }
+  if (s.look === 'tennis') { g.strokeStyle = '#fff'; for (const d of [-1, 1]) { arc(d * r * 1.3, 0, r * .8); g.stroke(); } }
+  if (s.look === 'base') { g.strokeStyle = '#d23c3c'; for (const d of [-1, 1]) { arc(d * r * 1.35, 0, r * .72); g.stroke(); } }
+  if (s.look === 'beach') ['#e94f4f', '#f4f1e4', '#3f8fe0', '#f4f1e4', '#f2b632', '#f4f1e4'].forEach((c, i) => { g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r, i * 1.047, (i + 1) * 1.047); g.fillStyle = c; g.fill(); });
+  if (s.look === 'soccer') { g.fillStyle = '#22282b'; for (let i = 0; i < 5; i++) { const t = i * 1.2566 - 1.57; arc(Math.cos(t) * r * .98, Math.sin(t) * r * .98, r * .27); g.fill(); } }
+  g.restore();
+  arc(0, 0, r); g.lineWidth = r * .06; g.strokeStyle = '#10231e'; g.stroke();
+  arc(0, 0, r * .7); g.fillStyle = '#fffdf4'; g.fill(); // the number always sits on plain white, so it's easy to read
+  const n = s.text.length; g.fillStyle = '#10231e'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 ${r * (n < 3 ? .86 : n === 3 ? .66 : n === 4 ? .5 : .42)}px ${FONT}`; g.fillText(s.text, 0, r * .04);
+  if (s.held > .06) { arc(0, 0, r * 1.15, -1.57, -1.57 + 6.283 * Math.min(1, s.held / HOLD)); g.lineWidth = r * .16; g.lineCap = 'round'; g.strokeStyle = '#ffd45c'; g.stroke(); }
+  g.restore();
+}
+function banner(){
+  if (mode === 'done') return;
+  const h = H * .17, size = H * .105, y = size * .72; g.fillStyle = '#1d3b33ee'; g.fillRect(0, 0, W, h); g.fillStyle = '#8a5f38'; g.fillRect(0, h, W, H * .008);
+  g.textBaseline = 'middle'; g.textAlign = 'center';
+  if (mode !== 'find') {
+    const won = mode === 'right', parts = [[a === null ? '?' : fmt(a), a === null ? '#ff8a7099' : '#ff8a70'], [OPS[set.op].sign, '#f4f1e4'], [b === null ? '?' : fmt(b), b === null ? '#63c7ff99' : '#63c7ff'], ['=', '#f4f1e4'], [won ? fmt(OPS[set.op].of(a, b)) : '?', won ? '#ffd45c' : '#f4f1e499']];
+    g.font = `700 ${size}px ${FONT}`; const gap = size * .32, wide = parts.map(p => g.measureText(p[0]).width), all = wide.reduce((x, w) => x + w + gap, -gap); let x = W / 2 - all / 2;
+    g.textAlign = 'left'; parts.forEach(([t, c], i) => { g.fillStyle = c; g.fillText(t, x, y); x += wide[i] + gap; });
+    g.font = `600 ${H * .036}px ${FONT}`; g.fillStyle = '#f4f1e4'; g.fillText(`${q} of ${set.count}`, W * .02, h * .5); g.textAlign = 'right'; g.fillText(`${score} points`, W * .98, h * .5);
+  }
+  g.textAlign = 'center'; g.font = `600 ${H * .036}px ${FONT}`; g.fillStyle = '#ffd45c'; g.fillText(line, W / 2, mode === 'find' ? h * .5 : h * .84);
+}
+function draw(dt){
+  g.clearRect(0, 0, W, H);
+  for (const s of bits) { s.age += dt; s.vy += H * .35 * dt; s.x += s.vx * dt; s.y += s.vy * dt; g.globalAlpha = Math.max(0, 1 - s.age / s.life); g.fillStyle = s.c; g.beginPath(); g.arc(s.x, s.y, s.r, 0, 7); g.fill(); }
+  g.globalAlpha = 1; bits = bits.filter(s => s.age < s.life);
+  balls.forEach(s => s.x !== null && drawBall(s));
+  for (const p of halves) { // a chopped ball falls away in two pieces
+    p.age += dt; p.vy += H * .8 * dt; p.x += p.vx * dt; p.y += p.vy * dt; const R = p.s.r * 2;
+    g.save(); g.translate(p.x, p.y); g.rotate(p.a); g.beginPath(); g.rect(-R, p.side > 0 ? 0 : -R, R * 2, R); g.clip(); g.rotate(-p.a); drawBall({ ...p.s, x:0, y:0 }); g.restore();
+  }
+  halves = halves.filter(p => p.y < H * 1.2); g.lineCap = 'round';
+  for (const h of hands) {
+    h.trail = h.trail.filter(t => clock - t.at < .25);
+    for (let i = 1; i < h.trail.length; i++) { const p = h.trail[i - 1], z = h.trail[i], k = i / h.trail.length; g.globalAlpha = k * .8; g.lineWidth = H * .03 * k; g.strokeStyle = h.c; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(z.x, z.y); g.stroke(); }
+    g.globalAlpha = 1; const t = h.trail.at(-1); if (!t) continue; g.beginPath(); g.arc(t.x, t.y, H * .02, 0, 7); g.fillStyle = h.c; g.fill(); g.lineWidth = H * .005; g.strokeStyle = '#10231e'; g.stroke();
+  }
+  banner();
+}
+function size(){ const d = Math.min(devicePixelRatio, 1920 / innerWidth || 1), w = innerWidth * d | 0, h = innerHeight * d | 0; if (cv.width !== w || cv.height !== h) { cv.width = W = w; cv.height = H = h; } }
+let last = performance.now();
+function frame(now){
+  requestAnimationFrame(frame); const dt = Math.min(.1, Math.max(0, (now - last) / 1000)); last = now;
+  if (mode === 'menu') return;
+  size(); clock += dt; if (!mousePlay) track(video, now); tick(dt); if (mode !== 'menu') draw(dt);
+}
+requestAnimationFrame(frame);
+
+/* ---------- Buttons ---------- */
+async function go(){
+  if (mode !== 'menu' || $('go').disabled) return;
+  $('go').disabled = true; $('msg').textContent = 'Getting ready… If the browser asks to use the camera, choose Allow.'; ac ??= new AudioContext(); ac.resume(); mousePlay = false; let note = '';
+  try { await openCamera(video); await loadTracker(); video.hidden = false; }
+  catch (e) { console.error(e); note = e.name === 'Insecure' ? 'This browser can\'t share the camera with this page, so you can play with the mouse.' : PROBLEMS[e.name] || PROBLEMS.other; mousePlay = true; stopCamera(); video.hidden = true; }
+  $('go').disabled = false; $('msg').textContent = note; $('menu').hidden = true; $('quit').hidden = false; balls = []; mid = null; cam.body = null; size(); setMode('find'); tell(note ? 'No camera, so use the mouse' : 'Step in front of the camera');
+  document.documentElement.requestFullscreen?.().catch(() => {}); navigator.wakeLock?.request('screen').catch(() => {});
+}
+function stopCamera(){ video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; }
+function menu(){ setMode('menu'); balls = []; bits = []; halves = []; stopCamera(); window.speechSynthesis?.cancel(); $('result').hidden = $('quit').hidden = true; $('menu').hidden = false; drawMenu(); $('go').focus(); }
+$('go').onclick = go; $('quit').onclick = menu;
+cv.onpointermove = cv.onpointerdown = e => { const k = W / innerWidth; mouse = { x:e.clientX * k, y:e.clientY * k }; };
+cv.onpointerleave = cv.onpointercancel = () => { mouse = null; };
+cv.onpointerup = e => { if (e.pointerType === 'touch') mouse = null; };
+drawMenu();
+window.airmath = { OPS, choices, worth, get state(){ return { lastChop, mode, a, b, q, score, first, tries, streak, line, missed, W, H, ans:a !== null && b !== null ? OPS[set.op].of(a, b) : null, balls:balls.map(s => ({ kind:s.kind, v:s.v, x:s.x, y:s.y, r:s.r, age:clock - s.born, held:s.held, glow:!!s.glow })), mid } } };
+</script>
+</body>
+</html>
