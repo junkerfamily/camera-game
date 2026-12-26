@@ -18,6 +18,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:manipulat
 #menu{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vmin;padding:4vmin;text-align:center;background:#22303a}
 h1{font-size:clamp(38px,9vmin,96px)}p{font-size:clamp(17px,2.9vmin,28px);max-width:36em;min-height:1.4em}
 #go{background:#ffd45c;color:#22303a;font-size:clamp(24px,5vmin,48px);font-weight:700;padding:.4em 1.6em;border-radius:99px}
+#talk{background:none;border:2px solid #fff;border-radius:99px;padding:.5em 1.2em;font-size:max(17px,2.4vmin)}
 #go:disabled{background:#9aa8ad}
 #quit{position:fixed;left:2vmin;bottom:2vmin;z-index:4;background:#22303ae6;border:2px solid #fff;border-radius:99px;padding:.6em 1.2em;font-size:max(17px,2.2vmin)}
 </style>
@@ -26,24 +27,27 @@ h1{font-size:clamp(38px,9vmin,96px)}p{font-size:clamp(17px,2.9vmin,28px);max-wid
 <video id="video" playsinline muted></video>
 <canvas id="play"></canvas>
 <button id="quit" hidden>Menu</button>
-<main id="menu"><h1>Camera Game</h1><p>Swipe the balls with your hands.</p><button id="go">Start</button><p id="msg" role="status"></p></main>
+<main id="menu"><h1>Camera Game</h1><p>Swipe the balls with your hands.</p><button id="go">Start</button><button id="talk" aria-pressed="true">Voice: on</button><p id="msg" role="status"></p></main>
 <script type="module">
 import { state as cam, loadTracker, openCamera, track, PROBLEMS } from './tracker.js';
 import { Hand, toScreen, player, TOUCH } from './hands.js';
+import { Voice, number } from './voice.js';
 const $ = id => document.getElementById(id), cv = $('play'), g = cv.getContext('2d'), video = $('video');
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, GOAL = 10;
 // Spots in shoulder-widths from the middle of the shoulders: easy to reach, clear of the face, never one right above another.
 const SPOTS = [[1.85, .15], [.85, 1.3], [-.85, 1.3], [-1.85, .15]];
 let mode = 'menu', W = 1, H = 1, clock = 0, modeAt = 0, score = 0, targets = [], mid = null, mouse = null, mousePlay = false, line = '';
 const hands = [new Hand('#ff8a70'), new Hand('#63c7ff'), new Hand('#fff')]; // left, right (as seen in the mirror), mouse
+const voice = new Voice(); let ac, awayAt = -99; // voice.say('yes') picks a line of that kind; voice.say(number(7, 'end')) says a number
 const setMode = m => { mode = m; modeAt = clock; };
 
 function add(kind){ const free = SPOTS.filter(s => !targets.some(t => t.spot === s)); targets.push({ kind, spot:free[Math.random() * free.length | 0], born:clock, x:-9999, y:-9999, r:1 }); }
-function start(){ score = 0; targets = []; line = 'Swipe the balls!'; setMode('play'); }
+function start(){ score = 0; targets = []; line = 'Swipe the balls!'; setMode('play'); voice.say('hello'); }
 function hit(t){
   targets = targets.filter(q => q !== t);
   if (t.kind === 'again') return start();
-  if (++score >= GOAL) { targets = []; line = 'You did it!'; setMode('done'); }
+  if (++score >= GOAL) { targets = []; line = 'You did it!'; setMode('done'); voice.say(number(score, 'end'), 'done'); }
+  else if (score % 5 === 0) voice.say(number(score, 'end'), 'streak'); else voice.say(number(score, 'end'));
 }
 function use(hand, x, y){
   hand.move(x, y, clock, mid.u);
@@ -54,12 +58,12 @@ function use(hand, x, y){
 }
 function tick(dt){
   const p = mousePlay ? { x:W / 2, y:H * .55, u:H * .17 } : player(cam, W, H);
-  if (!p) { hands.forEach(h => h.lose()); line = 'Step in front of the camera'; return; } // everything waits for the player
+  if (!p) { hands.forEach(h => h.lose()); line = 'Step in front of the camera'; if (clock - awayAt > 10 && clock - modeAt > 2) { awayAt = clock; voice.say('away'); } return; } // everything waits for the player
   if (line === 'Step in front of the camera') line = mode === 'play' ? 'Swipe the balls!' : '';
   const k = Math.min(1, dt * 1.5); mid = mid ? { x:mid.x + (p.x - mid.x) * k, y:mid.y + (p.y - mid.y) * k, u:mid.u + (p.u - mid.u) * k } : p;
   if (mode === 'find' && clock - modeAt > .8) start();
   if (mode === 'play' && targets.length < 2) add('ball');
-  if (mode === 'done' && clock - modeAt > 3 && !targets.length) add('again');
+  if (mode === 'done' && clock - modeAt > 3 && !targets.length) { add('again'); voice.say('again'); }
   for (const t of targets) {
     t.r = mid.u * .43; const f = calm ? 0 : mid.u * .1;
     t.x = Math.max(t.r, Math.min(W - t.r, mid.x + t.spot[0] * mid.u + Math.sin(clock + t.born) * f)); t.y = Math.max(t.r + H * .12, Math.min(H - t.r, mid.y - t.spot[1] * mid.u));
@@ -84,16 +88,19 @@ requestAnimationFrame(frame);
 function stopCamera(){ video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; }
 $('go').onclick = async () => {
   if ($('go').disabled) return; $('go').disabled = true; $('msg').textContent = 'Getting ready… If the browser asks to use the camera, choose Allow.'; mousePlay = false; let note = '';
+  ac ??= new AudioContext(); ac.resume(); const clips = voice.on && voice.load(ac); // sound may only start after a click
   try { await openCamera(video); await loadTracker(); video.hidden = false; }
   catch (e) { console.error(e); note = PROBLEMS[e.name] || PROBLEMS.other; mousePlay = true; stopCamera(); video.hidden = true; }
+  await Promise.race([clips, new Promise(r => setTimeout(r, 4000))]); // never wait long for the voice
   $('go').disabled = false; $('msg').textContent = note; $('menu').hidden = true; $('quit').hidden = false; targets = []; mid = null; cam.body = null; size(); line = note && 'No camera, so use the mouse'; setMode('find');
   document.documentElement.requestFullscreen?.().catch(() => {}); navigator.wakeLock?.request('screen').catch(() => {});
 };
-$('quit').onclick = () => { setMode('menu'); stopCamera(); $('quit').hidden = true; $('menu').hidden = false; };
+$('talk').onclick = () => { voice.on = !voice.on; $('talk').textContent = `Voice: ${voice.on ? 'on' : 'off'}`; $('talk').setAttribute('aria-pressed', voice.on); };
+$('quit').onclick = () => { setMode('menu'); voice.hush(); stopCamera(); $('quit').hidden = true; $('menu').hidden = false; };
 cv.onpointermove = cv.onpointerdown = e => { const k = W / innerWidth; mouse = { x:e.clientX * k, y:e.clientY * k }; };
 cv.onpointerleave = cv.onpointercancel = () => { mouse = null; };
 cv.onpointerup = e => { if (e.pointerType === 'touch') mouse = null; };
-window.game = { get state(){ return { mode, score, W, H, mid, line, targets:targets.map(t => ({ ...t, age:clock - t.born })) } } }; // for testing
+window.game = { voice, get state(){ return { mode, score, W, H, mid, line, targets:targets.map(t => ({ ...t, age:clock - t.born })) } } }; // for testing
 </script>
 </body>
 </html>

@@ -5,7 +5,7 @@ description: Build a browser game or activity played by moving in front of a web
 
 # Camera game
 
-Start from the files here instead of writing tracking code again. They come from finished games. One of them, **Air Math** (https://air-math.junkerfamily.workers.dev), is in `reference/air-math.html`: two-handed picking, then a choice that can be wrong. To run it, copy it into a new game folder beside `tracker.js`.
+Start from the files here instead of writing tracking code again. They come from finished games. One of them, **Air Math** (https://air-math.junkerfamily.workers.dev), is in `reference/air-math/`: two-handed picking, then a choice that can be wrong, and a teacher who reads every problem aloud. To run it, copy `starter/tracker.js` and `starter/vendor` into that folder.
 
 ## Start
 
@@ -13,12 +13,14 @@ Start from the files here instead of writing tracking code again. They come from
 ~/.claude/skills/camera-game/new-game.sh ~/Projects/MyGame my-game
 ```
 
-This copies a small working game (swipe 10 balls) with everything it needs, a preview config named `game`, and publishing files. It won't overwrite a folder that already has an `index.html`.
+This copies a small working game (swipe 10 balls) with everything it needs, including a voice, a preview config named `game`, and publishing files. It won't overwrite a folder that already has an `index.html`.
 
 | File | What it does |
 |---|---|
 | `tracker.js` | Camera, body tracking (MediaPipe PoseLandmarker), smoothing, staying with the same person, restarting itself after an error, friendly camera messages |
 | `hands.js` | `Hand` (speed, swipe, chop, touch), `player()` and `toScreen()` |
+| `voice.js`, `voice.mp3`, `voice.json` | A cheerful recorded voice: greetings, praise and any number up to 1,999 |
+| `tools/record-voice.py` | Records the voice again after you change its lines. Not published |
 | `index.html` | The game loop, start screen, mouse and touch fallback, waiting when the player leaves, a play-again ball |
 | `vendor/` | The tracking library, served from the site itself. Keep its LICENSE and NOTICE |
 
@@ -46,12 +48,25 @@ The 6 MB tracking model comes from Google the first time and is then kept in the
 11. **A no-touch "next"**: raise a hand, then swoop it down. Check that drinking, waving and holding a hand up don't set it off.
 12. Say what to do when a gesture nearly counts ("Chop right through it!").
 
+## The voice
+
+The starter talks: it says hello, counts hits out loud, cheers, and calls the player back. The clips are recordings of an upbeat voice, made on this computer with Kokoro (`af_bella`), so players download about 1 MB and nothing is sent anywhere.
+
+- `voice.say('yes')` says one of the lines of that kind and avoids repeats. `voice.say(number(346, 'mid'), 'done')` strings clips together. Speaking replaces whatever was being said, so she never falls behind the game.
+- **To change what it says,** edit `LINES` in `voice.js` and run `tools/record-voice.py` (setup is at the top of that file, about a minute to run). The voice maker is a 354 MB download. If `~/kokoro` isn't there, ask the user before downloading it. Until a line is recorded, the computer's own voice reads it.
+- **Numbers are built from pieces** ("three hundred" + "forty-six"), which covers 0 to 1,999 with about 220 clips.
+- Say single words on their own. Cutting them out of recorded sentences lost first sounds ("twenty"), and it wasn't livelier.
+- Punctuation barely changes the tone of a single word. Ask with words instead: "What's seven times eight?"
+- Before the results, wait for the last line to finish (`voice.busy`).
+- Decode the clips at 24 kHz, as `voice.js` does. At the usual 48 kHz they take twice the memory.
+- You can't hear the result. Check that every line and number has a clip and that each clip starts and ends in quiet, then **send the user a sample** in two or three voices and let them choose.
+
 ## Every game needs
 
 - **Privacy:** the Content-Security-Policy tag in `index.html` stops anything being sent out, including the library's own usage reports. Copy it to every page. Then it is true to say the video never leaves the computer.
 - A mouse and touch fallback when there is no camera.
 - Pausing when nobody is there, and a way to play again without walking to the laptop.
-- Sound only after the first click. Text readable from across a room. `prefers-reduced-motion` respected. No flashing.
+- Sound only after the first click, and a way to turn the voice off. Text readable from across a room. `prefers-reduced-motion` respected. No flashing.
 - Numbers and words on plain white or a solid panel, never straight on the video.
 - A reminder to the user to leave room for swinging arms.
 - Original art, names and tunes. Let people load song files they own.

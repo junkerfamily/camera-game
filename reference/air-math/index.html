@@ -56,6 +56,7 @@ legend{font-size:clamp(16px,2.4vmin,22px);font-weight:600;color:#ffd45c;margin:0
 
 <script type="module">
 import { state as cam, loadTracker, openCamera, track, PROBLEMS } from './tracker.js';
+import { Teacher, equation, number } from './teacher.js';
 const $ = id => document.getElementById(id), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store = {
   get(k, d){ try { return JSON.parse(localStorage.getItem('airmath.' + k)) ?? d } catch { return d } },
@@ -122,12 +123,7 @@ function tone(f, at, len, vol, type = 'triangle'){
   v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(vol, t + .01); v.gain.exponentialRampToValueAtTime(.001, t + len); o.start(t); o.stop(t + len + .02);
 }
 const tune = (notes, gap, vol = .22) => notes.forEach((n, i) => tone(262 * 2 ** (n / 12), i * gap, .35, vol));
-function speak(text){
-  if (!('speechSynthesis' in window) || !set.voice) return;
-  speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text);
-  const v = speechSynthesis.getVoices().filter(v => v.lang.startsWith('en')); u.voice = v.find(v => /Samantha|Ava|Google US/.test(v.name)) || v.find(v => v.default) || null;
-  speechSynthesis.speak(u);
-}
+const teacher = new Teacher(); // a recorded voice, made with Kokoro (see teacher.js)
 let hiss;
 function chopSound(){
   if (!ac) return; const t = ac.currentTime, s = ac.createBufferSource(), f = ac.createBiquadFilter(), v = ac.createGain();
@@ -135,11 +131,10 @@ function chopSound(){
   s.buffer = hiss; f.type = 'bandpass'; f.frequency.setValueAtTime(3200, t); f.frequency.exponentialRampToValueAtTime(500, t + .14); v.gain.setValueAtTime(.45, t); v.gain.exponentialRampToValueAtTime(.001, t + .18);
   s.connect(f).connect(v).connect(ac.destination); s.start(t);
 }
-const spoken = n => n < 0 ? 'negative ' + -n : String(n);
 
 /* ---------- Game ---------- */
 const cv = $('play'), g = cv.getContext('2d'), video = $('video'), HOLD = .45, SWIPE = 1.7, CHOP = 4; // speeds are in shoulder-widths a second
-let mode = 'menu', W = 1, H = 1, clock = 0, modeAt = 0, balls = [], bits = [], halves = [], chopAt = -9, lastChop = null, a = null, b = null, q = 0, score = 0, first = 0, tries = 0, streak = 0, secs = 0, total = 0, missed = [], line = '', lineAt = 0, warned = -99, mousePlay = false, mouse = null, mid = null;
+let mode = 'menu', W = 1, H = 1, clock = 0, modeAt = 0, balls = [], bits = [], halves = [], chopAt = -9, lastChop = null, a = null, b = null, q = 0, score = 0, first = 0, tries = 0, streak = 0, secs = 0, total = 0, missed = [], line = '', lineAt = 0, warned = -99, throughAt = -99, mousePlay = false, mouse = null, mid = null;
 const hands = [{ c:'#ff8a70', trail:[] }, { c:'#63c7ff', trail:[] }, { c:'#ffffff', trail:[] }]; // left, right, mouse
 const setMode = m => { mode = m; modeAt = clock; };
 const tell = t => { line = t; lineAt = clock; };
@@ -164,33 +159,33 @@ function nextProblem(){
   q++; a = b = null; tries = 0; balls = []; setMode('pick');
   addBalls('L', OPS[set.op].left(set.level), mirror(SIDE));
   if (set.op === 'add' || set.op === 'mul') { addBalls('R', OPS[set.op].right(0, set.level), SIDE); tell('Swipe a number with each hand'); }
-  else tell('Left hand: swipe a number'); // the second number has to work with the first one
+  else tell('Left hand: swipe a number'); if (q === 1) teacher.say('hello', set.op === 'add' || set.op === 'mul' ? 'both' : 'left'); // the second number has to work with the first one
 }
 function choose(ball, angle = -.6){
   pop(ball); chopSound(); chopAt = clock; halves.push(...[-1, 1].map(side => ({ s:{ ...ball, held:0, glow:false, born:-9 }, side, a:angle, x:ball.x, y:ball.y, vx:-Math.sin(angle) * side * ball.r * 3, vy:Math.cos(angle) * side * ball.r * 3 - H * .12, age:0 }))); balls = balls.filter(x => x !== ball);
   if (ball.kind === 'again') return start();
   if (ball.kind === 'L') {
     a = ball.v; tone(392, 0, .2, .2); balls = balls.filter(x => x.kind !== 'L');
-    if (b === null && !balls.length) { addBalls('R', OPS[set.op].right(a, set.level), SIDE); tell('Right hand: swipe a number'); }
+    if (b === null && !balls.length) { addBalls('R', OPS[set.op].right(a, set.level), SIDE); tell('Right hand: swipe a number'); if (q === 1) teacher.say('right'); }
   } else if (ball.kind === 'R') { b = ball.v; tone(494, 0, .2, .2); balls = balls.filter(x => x.kind !== 'R'); }
   else return answer(ball);
   if (a !== null && b !== null) {
     addBalls('A', choices(set.op, set.level, a, b), around()); secs = 0; setMode('answer');
-    tell('Chop the answer!'); speak(`${spoken(a)} ${OPS[set.op].word} ${spoken(b)}`);
+    tell('Chop the answer!'); teacher.say(equation(set.op, a, b));
   } else if (balls.length) tell(a === null ? 'Now your left hand' : 'Now your right hand');
 }
 function answer(ball){
   const ans = OPS[set.op].of(a, b), full = `${fmt(a)} ${OPS[set.op].sign} ${fmt(b)} = ${fmt(ans)}`;
   if (ball.v !== ans) {
     tries++; streak = 0; tune([3, 0], .14, .16); if (tries === 1) missed.push(full);
-    if (tries > 1) { balls.forEach(x => x.glow = x.v === ans); tell('It\'s the glowing one'); } else tell(`Not ${ball.text}. Try again`);
+    if (tries > 1) { balls.forEach(x => x.glow = x.v === ans); tell('It\'s the glowing one'); teacher.say('glow'); } else { tell(`Not ${ball.text}. Try again`); teacher.say('oops'); }
     return;
   }
   const quick = Math.max(0, Math.round(10 - secs)), pts = tries === 0 ? worth(set.op, set.level, a, b) + quick : tries === 1 ? 5 : 0;
   total += secs; score += pts; balls = []; setMode('right'); tune([7, 12, 16, 19], .07);
   if (!tries) { first++; streak++; }
   tell(pts ? `+${pts} points${streak > 2 ? `, ${streak} in a row!` : quick > 6 ? ', quick!' : ''}` : 'Now you know it');
-  speak(`${spoken(a)} ${OPS[set.op].word} ${spoken(b)} is ${spoken(ans)}`);
+  teacher.say(!pts ? 'learned' : streak && streak % 3 === 0 ? 'streak' : quick > 6 && Math.random() < .4 ? 'quick' : 'yes', equation(set.op, a, b, ans));
 }
 function finish(){
   setMode('done'); balls = []; line = ''; const all = store.get('best', {}), was = all[bestKey()] || 0, record = score > was;
@@ -199,7 +194,7 @@ function finish(){
   $('rText').textContent = `${first} of ${set.count} right on the first try, about ${(total / set.count).toFixed(1)} seconds each.${was && !record ? ` Your best is ${was}.` : ''}`;
   $('rMiss').hidden = !missed.length; $('missed').replaceChildren(...[...new Set(missed)].map(t => { const s = document.createElement('span'); s.textContent = t; return s; }));
   $('result').hidden = false; tune([0, 4, 7, 12, 7, 12, 16, 19, 24], .12); confetti(first === set.count ? 220 : 110);
-  speak(first === set.count ? `Perfect! ${score} points!` : `${score} points! ${first} of ${set.count} on the first try.`);
+  teacher.say(first === set.count ? 'perfect' : first >= set.count * .7 ? 'great' : 'keep', ...(score ? ['earned', [...number(score, 'mid'), 'points|end']] : []), ...(record && was ? ['best'] : []));
 }
 function start(){ q = score = first = streak = total = 0; missed = []; mid = null; $('result').hidden = true; nextProblem(); }
 function pop(ball){ for (let i = 0; i < (calm ? 6 : 18); i++) { const t = rand(0, 6.283), v = rand(.1, .5) * H; bits.push({ x:ball.x, y:ball.y, vx:Math.cos(t) * v, vy:Math.sin(t) * v, r:H * rand(.004, .012), c:pickColor(i), age:0, life:.7 }); } }
@@ -229,7 +224,7 @@ function moveHand(i, x, y, dt){
       // The chop has to come in from outside and slice past the middle, so winding up beside another ball doesn't hit that one.
       const past = (px, py) => (px - s.x) * Math.cos(angle) + (py - s.y) * Math.sin(angle), through = past(last.x, last.y) <= 0 && past(x, y) > 0;
       if (speed > CHOP && through && clock - s.since[i] < .2 && clock - chopAt > .5) { lastChop = { v:s.v, speed:+speed.toFixed(1), degrees:Math.round(angle * 57.3), hand:i }; choose(s, angle); return; }
-      s.slow = (s.slow || 0) + dt; if (s.slow > .7) { s.slow = 0; tell('Chop right through it!'); }
+      s.slow = (s.slow || 0) + dt; if (s.slow > .7) { s.slow = 0; tell('Chop right through it!'); if (!teacher.busy && clock - throughAt > 12) { throughAt = clock; teacher.say('through'); } }
       continue;
     }
     s.on = clock; s.held += dt; // numbers can also be picked by resting a hand on them
@@ -239,7 +234,7 @@ function moveHand(i, x, y, dt){
 function tick(dt){
   const p = player(), k = Math.min(1, dt * 1.5);
   if (p) mid = mid ? { x:mid.x + (p.x - mid.x) * k, y:mid.y + (p.y - mid.y) * k, u:mid.u + (p.u - mid.u) * k } : p;
-  if (!p && mode !== 'right') { hands.forEach(h => h.trail = []); if (clock - warned > 8 && clock - modeAt > 2) { warned = clock; speak('Step in front of the camera.'); } if (mode !== 'done') tell('Step in front of the camera'); return; }
+  if (!p && mode !== 'right') { hands.forEach(h => h.trail = []); if (clock - warned > 8 && clock - modeAt > 2) { warned = clock; teacher.say('away'); } if (mode !== 'done') tell('Step in front of the camera'); return; }
   if (line === 'Step in front of the camera') tell({ pick:a === null ? 'Left hand: swipe a number' : 'Right hand: swipe a number', answer:'Chop the answer!' }[mode] || '');
   for (const s of balls) { // each ball floats around its spot
     s.r = mid.u * (s.kind === 'again' ? .55 : .43); const t = clock + s.wob, f = calm ? 0 : mid.u * .1, top = mode === 'done' ? 0 : H * .2;
@@ -250,7 +245,7 @@ function tick(dt){
   if (!mousePlay) cam.body.hands.forEach((h, i) => { const [x, y] = toScreen(h, cam.body.aspect); moveHand(i, x, y, dt); });
   if (mouse) moveHand(2, mouse.x, mouse.y, dt);
   if (mode === 'find' && clock - modeAt > .8) start();
-  if (mode === 'right' && clock - modeAt > 1.9) nextProblem();
+  if (mode === 'right' && clock - modeAt > 1.9 && (q < set.count || !teacher.busy || clock - modeAt > 8)) nextProblem(); // let her finish the last one
   if (mode === 'done' && clock - modeAt > 3 && !balls.length) { addBalls('again', ['Again'], [[1.7, .1]]); }
 }
 
@@ -314,20 +309,21 @@ requestAnimationFrame(frame);
 /* ---------- Buttons ---------- */
 async function go(){
   if (mode !== 'menu' || $('go').disabled) return;
-  $('go').disabled = true; $('msg').textContent = 'Getting ready… If the browser asks to use the camera, choose Allow.'; ac ??= new AudioContext(); ac.resume(); mousePlay = false; let note = '';
+  $('go').disabled = true; $('msg').textContent = 'Getting ready… If the browser asks to use the camera, choose Allow.'; ac ??= new AudioContext(); ac.resume(); mousePlay = false; let note = ''; teacher.on = set.voice; const voice = set.voice && teacher.load(ac);
   try { await openCamera(video); await loadTracker(); video.hidden = false; }
   catch (e) { console.error(e); note = e.name === 'Insecure' ? 'This browser can\'t share the camera with this page, so you can play with the mouse.' : PROBLEMS[e.name] || PROBLEMS.other; mousePlay = true; stopCamera(); video.hidden = true; }
+  await Promise.race([voice, new Promise(r => setTimeout(r, 4000))]); // the game never waits long for the voice
   $('go').disabled = false; $('msg').textContent = note; $('menu').hidden = true; $('quit').hidden = false; balls = []; mid = null; cam.body = null; size(); setMode('find'); tell(note ? 'No camera, so use the mouse' : 'Step in front of the camera');
   document.documentElement.requestFullscreen?.().catch(() => {}); navigator.wakeLock?.request('screen').catch(() => {});
 }
 function stopCamera(){ video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; }
-function menu(){ setMode('menu'); balls = []; bits = []; halves = []; stopCamera(); window.speechSynthesis?.cancel(); $('result').hidden = $('quit').hidden = true; $('menu').hidden = false; drawMenu(); $('go').focus(); }
+function menu(){ setMode('menu'); balls = []; bits = []; halves = []; stopCamera(); teacher.hush(); $('result').hidden = $('quit').hidden = true; $('menu').hidden = false; drawMenu(); $('go').focus(); }
 $('go').onclick = go; $('quit').onclick = menu;
 cv.onpointermove = cv.onpointerdown = e => { const k = W / innerWidth; mouse = { x:e.clientX * k, y:e.clientY * k }; };
 cv.onpointerleave = cv.onpointercancel = () => { mouse = null; };
 cv.onpointerup = e => { if (e.pointerType === 'touch') mouse = null; };
 drawMenu();
-window.airmath = { OPS, choices, worth, get state(){ return { lastChop, mode, a, b, q, score, first, tries, streak, line, missed, W, H, ans:a !== null && b !== null ? OPS[set.op].of(a, b) : null, balls:balls.map(s => ({ kind:s.kind, v:s.v, x:s.x, y:s.y, r:s.r, age:clock - s.born, held:s.held, glow:!!s.glow })), mid } } };
+window.airmath = { teacher, OPS, choices, worth, get state(){ return { lastChop, mode, a, b, q, score, first, tries, streak, line, missed, W, H, ans:a !== null && b !== null ? OPS[set.op].of(a, b) : null, balls:balls.map(s => ({ kind:s.kind, v:s.v, x:s.x, y:s.y, r:s.r, age:clock - s.born, held:s.held, glow:!!s.glow })), mid } } };
 </script>
 </body>
 </html>

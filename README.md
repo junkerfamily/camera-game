@@ -10,6 +10,7 @@ We made this because more people need to get some exercise, and it's easier when
 
 - **A small working game** to build on: swipe 10 balls with your hands.
 - **Hand gestures** that already work: swipe, chop, and touch.
+- **A cheerful voice** that says hello, counts out loud and cheers you on, plus the tool to record your own lines.
 - **A drawn test player** that stands in for a real person, so you can test without jumping around all day.
 - **What we learned** about making movement feel right, in [SKILL.md](SKILL.md).
 
@@ -41,6 +42,10 @@ python3 -m http.server 8791 --bind 127.0.0.1 --directory ./my-game
 
 Open http://localhost:8791, choose **Start**, and allow the camera. The game is in `my-game/index.html`. The first run needs the internet, to download the 6 MB tracking model from Google.
 
+## Change what the voice says
+
+Edit the lines at the top of `voice.js`, then record them again with `tools/record-voice.py`. The setup steps are at the top of that file. It uses [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), a free voice maker that runs on your own computer (a 354 MB download). Until you record a new line, the computer's own voice reads it.
+
 ## Privacy
 
 The video is handled on your own computer. It isn't saved or sent anywhere. Each page also has a rule that blocks it from sending data out, so keep that rule (the `Content-Security-Policy` tag) on every page you add.
@@ -51,4 +56,4 @@ Clear some space, especially on both sides. Go at your own pace, and stop if som
 
 ## License
 
-Our code is free to use, change and share under the [MIT License](LICENSE). The body tracking in `starter/vendor/mediapipe` is Google's [MediaPipe](https://github.com/google-ai-edge/mediapipe), under the [Apache License 2.0](starter/vendor/mediapipe/LICENSE).
+Our code is free to use, change and share under the [MIT License](LICENSE). The body tracking in `starter/vendor/mediapipe` is Google's [MediaPipe](https://github.com/google-ai-edge/mediapipe), under the [Apache License 2.0](starter/vendor/mediapipe/LICENSE). The voice clips were made with Kokoro, which is also under the Apache License 2.0.
