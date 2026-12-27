@@ -3,7 +3,7 @@
 # Practice run: ./publish.sh --dry-run     Add any new page or script to FILES.
 set -e
 cd "$(dirname "$0")"
-FILES="index.html tracker.js hands.js voice.js voice.json voice.mp3 vendor"
+FILES="index.html tracker.js hands.js voice.js voice.json voice.mp3 sound.js songs.js vendor"
 rm -rf dist && mkdir dist
 cp -R $FILES dist/
 echo "Publishing exactly these files:"; (cd dist && find . -type f | sort)

@@ -1,6 +1,6 @@
 ---
 name: camera-game
-description: Build a browser game or activity played by moving in front of a webcam (hands and body tracked, no controller), such as dancing, swiping, chopping, painting in the air, exercise, therapy or learning games on a laptop or TV. Comes with a working starter, hand-gesture code, and a drawn test player that exercises the real tracker with nobody at the camera. Use when the user wants a camera, webcam, motion, gesture, "wave your hands", "like Kinect" or move-your-body game, or wants to fix, test or publish one.
+description: Build a browser game or activity played by moving in front of a webcam (hands and body tracked, no controller), such as dancing, swiping, chopping, painting in the air, exercise, therapy or learning games on a laptop or TV. Comes with a working starter, hand-gesture code, a recorded voice, musical instruments and songs, and a drawn test player that exercises the real tracker with nobody at the camera. Use when the user wants a camera, webcam, motion, gesture, "wave your hands", "like Kinect" or move-your-body game, or wants to fix, test or publish one.
 ---
 
 # Camera game
@@ -13,7 +13,7 @@ Start from the files here instead of writing tracking code again. They come from
 ~/.claude/skills/camera-game/new-game.sh ~/Projects/MyGame my-game
 ```
 
-This copies a small working game (swipe 10 balls) with everything it needs, including a voice, a preview config named `game`, and publishing files. It won't overwrite a folder that already has an `index.html`.
+This copies a small working game (swipe 10 balls) with everything it needs, including a voice and music, a preview config named `game`, and publishing files. It won't overwrite a folder that already has an `index.html`.
 
 | File | What it does |
 |---|---|
@@ -21,6 +21,7 @@ This copies a small working game (swipe 10 balls) with everything it needs, incl
 | `hands.js` | `Hand` (speed, swipe, chop, touch), `player()` and `toScreen()` |
 | `voice.js`, `voice.mp3`, `voice.json` | A cheerful recorded voice: greetings, praise and any number up to 1,999 |
 | `tools/record-voice.py` | Records the voice again after you change its lines. Not published |
+| `sound.js`, `songs.js` | Chimes, piano, harp and trumpet, a backing band, and eight songs that are free to use |
 | `index.html` | The game loop, start screen, mouse and touch fallback, waiting when the player leaves, a play-again ball |
 | `vendor/` | The tracking library, served from the site itself. Keep its LICENSE and NOTICE |
 
@@ -61,12 +62,32 @@ The starter talks: it says hello, counts hits out loud, cheers, and calls the pl
 - Decode the clips at 24 kHz, as `voice.js` does. At the usual 48 kHz they take twice the memory.
 - You can't hear the result. Check that every line and number has a clip and that each clip starts and ends in quiet, then **send the user a sample** in two or three voices and let them choose.
 
+## Music and sounds
+
+`sound.js` makes four instruments from scratch in the browser, so there is nothing to download. They come from **Rainbow Chimes** (https://rainbow-chimes.junkerfamily.workers.dev), an arch of eight chimes the player rings by hand.
+
+```js
+sound.open(ac);                                // once, after the first click
+sound.note('harp', 4);                         // chimes, piano, harp or trumpet. 0 is middle C, 4 is G, 7 is the next C
+const start = sound.band(SONGS.mary, read(SONGS.mary), 'piano'); // a whole song with bass and chords
+sound.cheer(); sound.thud(); sound.stop();     // a win, a soft bump, silence
+```
+
+- `songs.js` has eight old songs with words and chords, plus the scale. To add one, copy the way they're written: one letter for each note, a number for how many beats, one word or piece of a word for each note, and one chord for every `per` beats. Check that the words and notes come to the same count, and that the chords cover the whole song. **Only add songs that are free for anyone to use.**
+- `read(song)` gives every note's number, beat, word and line, so the game can light up the right spot and word. During `band()`, work out the beat from `sound.now()`, not the game's clock, so pictures and sound stay together.
+- **Let every success play the next note of a song.** The player makes music without having to aim for it. The starter does this.
+- **For an instrument the player aims at,** ring on the way in, once, and not again until the hand has clearly left. Follow the whole path of the hand, because a fast sweep crosses two chimes between camera pictures.
+- **If a target gets easier to hit over time, only make it easier to enter.** Using the bigger zone for leaving too means the hand never gets out, and a repeated note gets stuck.
+- When following a song, offer a helper that lets only the glowing note ring. Then every song sounds right.
+- The camera adds a short delay, and a TV can add more. Let the player set the pace instead of making them keep time. Suggest the TV's Game Mode.
+- You can't hear it. Play it into an `OfflineAudioContext`, check the pitch and that peaks stay under 1, and tell the user to listen.
+
 ## Every game needs
 
 - **Privacy:** the Content-Security-Policy tag in `index.html` stops anything being sent out, including the library's own usage reports. Copy it to every page. Then it is true to say the video never leaves the computer.
 - A mouse and touch fallback when there is no camera.
 - Pausing when nobody is there, and a way to play again without walking to the laptop.
-- Sound only after the first click, and a way to turn the voice off. Text readable from across a room. `prefers-reduced-motion` respected. No flashing.
+- Sound only after the first click, and ways to turn the voice and the sounds off. Text readable from across a room. `prefers-reduced-motion` respected. No flashing.
 - Numbers and words on plain white or a solid panel, never straight on the video.
 - A reminder to the user to leave room for swinging arms.
 - Original art, names and tunes. Let people load song files they own.
@@ -86,6 +107,7 @@ figure.present = false;                        // the player walks away
 ```
 
 - **Show the Browser pane first** and check `document.visibilityState`. A hidden page runs at about 1 frame a second and gives nonsense results.
+- If you can't show the pane, run this before the game starts, then check the frame rate: `window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 16)`.
 - Keep each script under 40 seconds; the browser tool gives up at 45. Split a long game across calls.
 - Check that things **don't** happen: standing still, drifting past, resting on a target, reaching up, following through.
 - Test exact gesture rules with mouse events, which have no tracking noise, and whole games with the figure.

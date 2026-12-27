@@ -4,13 +4,14 @@ Make games you play by moving. A webcam follows your hands and body, so there is
 
 We made this because more people need to get some exercise, and it's easier when it's fun.
 
-**Try one:** [Air Math](https://air-math.junkerfamily.workers.dev). Pick two numbers with your hands, then karate chop the ball with the answer.
+**Try one:** [Air Math](https://air-math.junkerfamily.workers.dev). Pick two numbers with your hands, then karate chop the ball with the answer. Or [Rainbow Chimes](https://rainbow-chimes.junkerfamily.workers.dev), where your hands ring an arch of chimes to play songs.
 
 ## What's in it
 
 - **A small working game** to build on: swipe 10 balls with your hands.
 - **Hand gestures** that already work: swipe, chop, and touch.
 - **A cheerful voice** that says hello, counts out loud and cheers you on, plus the tool to record your own lines.
+- **Musical instruments**: chimes, piano, harp and trumpet, a backing band, and eight songs that are free to use. Nothing to download.
 - **A drawn test player** that stands in for a real person, so you can test without jumping around all day.
 - **What we learned** about making movement feel right, in [SKILL.md](SKILL.md).
 
@@ -45,6 +46,10 @@ Open http://localhost:8791, choose **Start**, and allow the camera. The game is 
 ## Change what the voice says
 
 Edit the lines at the top of `voice.js`, then record them again with `tools/record-voice.py`. The setup steps are at the top of that file. It uses [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), a free voice maker that runs on your own computer (a 354 MB download). Until you record a new line, the computer's own voice reads it.
+
+## Add music
+
+`sound.js` has the instruments and `songs.js` has the songs. `sound.note('chimes', 0)` plays a middle C, and higher numbers go up the scale. In the small game, each ball you swipe plays the next note of a song. [SKILL.md](SKILL.md) shows how to play a whole song with the band and how to write your own.
 
 ## Privacy
 
